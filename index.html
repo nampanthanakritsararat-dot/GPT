@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17181c">
+<title>__APP_NAME__</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#17181c;--panel:#212329;--line:#32353d;--text:#ececf1;--dim:#9a9ca6;--accent:#10a37f}
+html,body{height:100%;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Noto Sans Thai",sans-serif}
+body{display:flex;flex-direction:column;height:100dvh}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px}
+button:disabled{opacity:.4}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+header h1{flex:1;font-size:1rem;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+main{flex:1;overflow-y:auto;padding:16px 12px}
+.wrap{max-width:760px;margin:0 auto}
+.empty{text-align:center;color:var(--dim);margin-top:22vh}
+.empty b{display:block;color:var(--text);font-size:1.4rem}
+.msg{margin-bottom:18px;overflow-wrap:anywhere}
+.msg.user{margin-left:auto;width:fit-content;max-width:88%;background:var(--panel);border-radius:18px;padding:10px 14px;white-space:pre-wrap}
+.msg img{display:block;max-width:100%;border-radius:12px;margin:6px 0}
+.msg p,.msg ul,.msg ol,.msg blockquote,.msg h3,.msg .table,.msg .code{margin-bottom:10px}
+.msg ul,.msg ol{padding-left:22px}
+.msg blockquote{border-left:3px solid var(--line);padding-left:10px;color:var(--dim)}
+.msg a{color:#6cc4ff}
+.msg code{background:var(--panel);border-radius:5px;padding:1px 5px;font-family:ui-monospace,monospace;font-size:.9em}
+.code{position:relative;background:#0d0e11;border:1px solid var(--line);border-radius:10px}
+.code button{position:absolute;top:6px;right:6px;font-size:.75rem;padding:2px 8px}
+.code pre{overflow-x:auto;padding:38px 12px 12px}
+.code code{background:none;padding:0}
+.table{overflow-x:auto}
+table{border-collapse:collapse;font-size:.9rem}
+td,th{border:1px solid var(--line);padding:4px 10px;text-align:left}
+.error{color:#ff8b8b}
+.meta{font-size:.8rem;color:var(--dim)}
+.meta a{display:block}
+iframe{width:100%;height:60px;border:0}
+footer{padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.bar{display:flex;align-items:flex-end;gap:6px}
+textarea{flex:1;min-width:0;resize:none;max-height:150px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:9px 14px;outline:none}
+.on,#send{background:var(--accent);border-color:var(--accent);color:#fff}
+#preview{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+#preview img{height:56px;border-radius:8px}
+#drawer{position:fixed;inset:0;background:#0008;z-index:2}
+#drawer nav{width:min(300px,82%);height:100%;overflow-y:auto;background:var(--panel);padding:12px}
+.row{display:flex;gap:6px;margin-bottom:6px}
+.row button:first-child{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#login{position:fixed;inset:0;background:var(--bg);z-index:3;display:flex;align-items:center;justify-content:center;padding:20px}
+#login form{width:min(340px,100%);display:flex;flex-direction:column;gap:12px;text-align:center}
+#login input{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+</style>
+</head>
+<body>
+<header>
+  <button id="menu" aria-label="ประวัติแชท">☰</button>
+  <h1>__APP_NAME__</h1>
+  <button id="new">+ ใหม่</button>
+</header>
+<main id="main"><div class="wrap" id="list"></div></main>
+<footer><div class="wrap">
+  <div id="preview" hidden><img alt="รูปที่แนบ"><button id="unattach">ลบรูป</button></div>
+  <div class="bar">
+    <button id="attach" aria-label="แนบรูป">📎</button>
+    <button id="mode" aria-label="โหมดสร้างรูป" aria-pressed="false">🎨</button>
+    <textarea id="input" rows="1" placeholder="พิมพ์ข้อความ"></textarea>
+    <button id="send">ส่ง</button>
+  </div>
+  <input type="file" id="file" accept="image/*" hidden>
+</div></footer>
+<div id="drawer" hidden><nav id="history"></nav></div>
+<div id="login" hidden><form>
+  <h2>__APP_NAME__</h2>
+  <input type="password" id="pass" placeholder="รหัสผ่าน" autocomplete="current-password" required>
+  <button type="submit">เข้าใช้งาน</button>
+  <p class="error" id="loginError"></p>
+</form></div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+let password = store.get('pw');
+let chats = [], current = null, attached = null, imageMode = false, busy = null, db = null;
+
+// ---------- เก็บประวัติแชทในเครื่อง ----------
+function openDb() {
+  return new Promise((ok) => {
+    try {
+      const req = indexedDB.open('aichat', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('kv');
+      req.onsuccess = () => ok(req.result);
+      req.onerror = () => ok(null);
+    } catch { ok(null); }
+  });
+}
+function load() {
+  return new Promise((ok) => {
+    if (!db) return ok([]);
+    const req = db.transaction('kv').objectStore('kv').get('chats');
+    req.onsuccess = () => ok(req.result || []);
+    req.onerror = () => ok([]);
+  });
+}
+function save() {
+  if (!db) return;
+  try { db.transaction('kv', 'readwrite').objectStore('kv').put(chats.slice(0, 50), 'chats'); } catch {}
+}
+
+// ---------- แปลง Markdown แบบปลอดภัย ----------
+const esc = (s) => s.replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+function inline(s) {
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (m, c) => '\u0000' + (codes.push(c) - 1) + '\u0000');
+  s = esc(s)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+    .replace(/(^|\s)_([^_]+)_(?=\s|$)/g, '$1<em>$2</em>');
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + esc(codes[+i] || '') + '</code>');
+}
+function markdown(src) {
+  const lines = src.split('\n');
+  let out = '', i = 0;
+  const isFence = (l) => /^\s*```/.test(l);
+  const isUl = (l) => /^\s*[-*+]\s+/.test(l);
+  const isOl = (l) => /^\s*\d+[.)]\s+/.test(l);
+  const isHead = (l) => /^#{1,6}\s+/.test(l);
+  const isQuote = (l) => /^>/.test(l);
+  const isRow = (l) => /^\s*\|.*\|\s*$/.test(l);
+  const cells = (l) => l.trim().slice(1, -1).split('|').map((c) => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    if (isFence(l)) {
+      const code = [];
+      for (i++; i < lines.length && !isFence(lines[i]); i++) code.push(lines[i]);
+      i++;
+      out += '<div class="code"><button data-copy>คัดลอก</button><pre><code>' + esc(code.join('\n')) + '</code></pre></div>';
+    } else if (isRow(l) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
+      let html = '<tr>' + cells(l).map((c) => '<th>' + inline(c) + '</th>').join('') + '</tr>';
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) {
+        html += '<tr>' + cells(lines[i]).map((c) => '<td>' + inline(c) + '</td>').join('') + '</tr>';
+      }
+      out += '<div class="table"><table>' + html + '</table></div>';
+    } else if (isHead(l)) {
+      out += '<h3>' + inline(l.replace(/^#+\s+/, '')) + '</h3>';
+      i++;
+    } else if (isUl(l) || isOl(l)) {
+      const test = isUl(l) ? isUl : isOl;
+      const tag = isUl(l) ? 'ul' : 'ol';
+      const start = tag === 'ol' ? ' start="' + parseInt(l, 10) + '"' : '';
+      let items = '';
+      for (; i < lines.length && test(lines[i]); i++) {
+        items += '<li>' + inline(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, '')) + '</li>';
+      }
+      out += '<' + tag + start + '>' + items + '</' + tag + '>';
+    } else if (isQuote(l)) {
+      const q = [];
+      for (; i < lines.length && isQuote(lines[i]); i++) q.push(inline(lines[i].replace(/^>\s?/, '')));
+      out += '<blockquote>' + q.join('<br>') + '</blockquote>';
+    } else if (!l.trim()) {
+      i++;
+    } else {
+      const p = [inline(l)];
+      for (i++; i < lines.length && lines[i].trim() && !isFence(lines[i]) && !isUl(lines[i]) && !isOl(lines[i])
+        && !isHead(lines[i]) && !isQuote(lines[i]) && !isRow(lines[i]); i++) p.push(inline(lines[i]));
+      out += '<p>' + p.join('<br>') + '</p>';
+    }
+  }
+  return out;
+}
+
+// ---------- หน้าจอ ----------
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function draw(m) {
+  const d = el('div', 'msg ' + (m.role === 'user' ? 'user' : 'bot'));
+  fill(d, m);
+  return d;
+}
+function fill(d, m) {
+  d.textContent = '';
+  if (m.role === 'user') {
+    if (m.image) { const im = el('img'); im.src = 'data:' + m.image.mime + ';base64,' + m.image.data; d.append(im); }
+    d.append(m.text);
+    return;
+  }
+  if (m.text) { const t = el('div'); t.innerHTML = markdown(m.text); d.append(t); }
+  if (m.picture) {
+    const im = el('img'); im.src = m.picture; im.alt = m.prompt || 'รูปที่สร้าง';
+    const a = el('a', '', 'บันทึกรูป'); a.href = m.picture; a.download = 'ai-image.jpg';
+    d.append(im, a);
+  }
+  if (m.sources) {
+    const s = el('div', 'meta', 'แหล่งข้อมูล');
+    for (const x of m.sources) {
+      if (!/^https?:\/\//.test(x.url)) continue;
+      const a = el('a', '', x.title); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      s.append(a);
+    }
+    d.append(s);
+  }
+  if (m.searchHtml) {
+    const f = el('iframe');
+    f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+    f.srcdoc = '<base target="_blank">' + m.searchHtml;
+    d.append(f);
+  }
+  if (m.error) d.append(el('div', 'error', m.error));
+  if (m.model) d.append(el('div', 'meta', m.model));
+  if (!d.childNodes.length) d.append(el('div', 'meta', m.waiting || 'กำลังคิด…'));
+}
+const down = () => { $('#main').scrollTop = $('#main').scrollHeight; };
+function render() {
+  const list = $('#list');
+  list.textContent = '';
+  if (!current || !current.messages.length) {
+    const e = el('div', 'empty', 'ถาม สั่งเขียนโค้ด แนบรูป หรือกด 🎨 เพื่อสร้างรูป');
+    e.prepend(el('b', '', 'มีอะไรให้ช่วยไหม'));
+    list.append(e);
+    return;
+  }
+  current.messages.forEach((m) => list.append(draw(m)));
+  down();
+}
+function renderHistory() {
+  const h = $('#history');
+  h.textContent = '';
+  if (!chats.length) h.append(el('p', 'meta', 'ยังไม่มีประวัติแชท'));
+  chats.forEach((c) => {
+    const row = el('div', 'row');
+    const open = el('button', c === current ? 'on' : '', c.title);
+    open.onclick = () => { stop(); current = c; $('#drawer').hidden = true; render(); };
+    const del = el('button', '', '✕');
+    del.setAttribute('aria-label', 'ลบแชท');
+    del.onclick = () => {
+      if (!confirm('ลบแชทนี้?')) return;
+      chats = chats.filter((x) => x !== c);
+      if (current === c) { stop(); current = null; render(); }
+      save(); renderHistory();
+    };
+    row.append(open, del);
+    h.append(row);
+  });
+}
+
+// ---------- ส่งข้อความ ----------
+function api(path, body, signal) {
+  return fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-app-password': encodeURIComponent(password) },
+    body: JSON.stringify(body || {}),
+    signal,
+  });
+}
+async function fail(res) {
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) $('#login').hidden = false;
+  throw new Error(data.error || 'เกิดข้อผิดพลาด (' + res.status + ')');
+}
+function historyFor(chat) {
+  const out = [];
+  let images = 0;
+  for (let i = chat.messages.length - 1; i >= 0 && out.length < 30; i--) {
+    const m = chat.messages[i];
+    let text = m.text || '';
+    if (m.picture) text = '[สร้างรูปแล้ว: ' + m.prompt + ']';
+    if (!text && !m.image) continue;
+    const item = { role: m.role, text };
+    if (m.image && images < 2) { item.image = m.image; images++; }
+    out.unshift(item);
+  }
+  while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}
+function setBusy(ctrl) {
+  busy = ctrl;
+  $('#send').textContent = ctrl ? 'หยุด' : 'ส่ง';
+}
+function stop() { if (busy) busy.abort(); }
+
+async function send() {
+  const text = $('#input').value.trim();
+  if (!text && !attached) return;
+  if (imageMode && !text) return;
+  if (!current) current = { id: Date.now(), title: (text || 'รูปภาพ').slice(0, 40), messages: [] };
+  const chat = current;
+  if (!chats.includes(chat)) chats.unshift(chat);
+  const user = { role: 'user', text };
+  if (attached && !imageMode) user.image = attached;
+  const bot = { role: 'model', text: '', waiting: imageMode ? 'กำลังวาด…' : 'กำลังคิด…' };
+  chat.messages.push(user, bot);
+  $('#input').value = '';
+  $('#input').style.height = 'auto';
+  if (!imageMode) clearAttach();
+  render();
+  const node = $('#list').lastChild;
+  const ctrl = new AbortController();
+  setBusy(ctrl);
+  let queued = false;
+  const refresh = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const m = $('#main');
+      const near = m.scrollHeight - m.scrollTop - m.clientHeight < 120;
+      fill(node, bot);
+      if (near) down();
+    });
+  };
+  try {
+    if (imageMode) {
+      const res = await api('/api/image', { prompt: text }, ctrl.signal);
+      if (!res.ok) await fail(res);
+      const data = await res.json();
+      bot.picture = data.image;
+      bot.prompt = data.prompt;
+    } else {
+      const res = await api('/api/chat', { messages: historyFor(chat) }, ctrl.signal);
+      if (!res.ok) await fail(res);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop();
+        for (const part of parts) {
+          const ev = JSON.parse(part.slice(6));
+          if (ev.type === 'text') bot.text += ev.text;
+          if (ev.type === 'sources') { bot.sources = ev.list; bot.searchHtml = ev.searchHtml; }
+          if (ev.type === 'error') bot.error = ev.message;
+          if (ev.type === 'done') bot.model = ev.model;
+        }
+        refresh();
+      }
+    }
+  } catch (err) {
+    bot.error = err.name === 'AbortError' ? 'หยุดแล้ว' : err.message;
+  }
+  if (busy === ctrl) setBusy(null);
+  refresh();
+  save();
+}
+
+// ---------- แนบรูป (ย่อก่อนส่ง) ----------
+function clearAttach() { attached = null; $('#preview').hidden = true; $('#file').value = ''; }
+$('#file').onchange = () => {
+  const file = $('#file').files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', 0.85);
+    attached = { mime: 'image/jpeg', data: url.split(',')[1] };
+    $('#preview img').src = url;
+    $('#preview').hidden = false;
+    setMode(false);
+    URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => alert('เปิดรูปนี้ไม่ได้');
+  img.src = URL.createObjectURL(file);
+};
+
+function setMode(on) {
+  imageMode = on;
+  $('#mode').classList.toggle('on', on);
+  $('#mode').setAttribute('aria-pressed', String(on));
+  $('#input').placeholder = on ? 'อยากได้รูปอะไร' : 'พิมพ์ข้อความ';
+  if (on) clearAttach();
+}
+
+$('#send').onclick = () => (busy ? stop() : send());
+$('#attach').onclick = () => $('#file').click();
+$('#unattach').onclick = clearAttach;
+$('#mode').onclick = () => setMode(!imageMode);
+$('#new').onclick = () => { stop(); current = null; render(); };
+$('#menu').onclick = () => { renderHistory(); $('#drawer').hidden = false; };
+$('#drawer').onclick = (e) => { if (e.target.id === 'drawer') $('#drawer').hidden = true; };
+$('#input').oninput = (e) => {
+  e.target.style.height = 'auto';
+  e.target.style.height = e.target.scrollHeight + 2 + 'px';
+};
+$('#input').onkeydown = (e) => {
+  // คอมพิวเตอร์: Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่ / มือถือ: Enter ขึ้นบรรทัดใหม่
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) {
+    e.preventDefault();
+    if (!busy) send();
+  }
+};
+$('#list').onclick = (e) => {
+  if (!e.target.matches('[data-copy]')) return;
+  navigator.clipboard.writeText(e.target.nextElementSibling.textContent)
+    .then(() => { e.target.textContent = 'คัดลอกแล้ว'; });
+};
+$('#login form').onsubmit = async (e) => {
+  e.preventDefault();
+  password = $('#pass').value;
+  $('#loginError').textContent = 'กำลังตรวจสอบ…';
+  try {
+    const res = await api('/api/login');
+    if (!res.ok) await fail(res);
+    store.set('pw', password);
+    $('#login').hidden = true;
+    $('#loginError').textContent = '';
+  } catch (err) {
+    $('#loginError').textContent = err.message;
+  }
+};
+
+openDb().then((d) => { db = d; return load(); }).then((c) => { chats = c; render(); });
+if (!password) $('#login').hidden = false;
+</script>
+</body>
+</html>
